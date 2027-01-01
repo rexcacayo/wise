@@ -1,0 +1,27 @@
+# Sesiones, configuración privada y claves
+.sesion*
+.env*
+.claude/
+.mcp.json
+.wise/
+*.local.json
+*.pem
+*.key
+adbkey*
+
+# Capturas, grabaciones y copias
+capturas/
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.mp4
+*.zip
+*.log
+*.bak
+
+# Herramientas locales
+node_modules/
+.vscode/
+Thumbs.db
+.DS_Store
