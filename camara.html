@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WISE · Cámara</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10171d;color:#eef6fa;font:18px system-ui,sans-serif}
+main{width:94%;max-width:1180px;margin:auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;padding:16px 0}
+b{letter-spacing:.18em;color:#78edc4}small{color:#bdcad3}button{border:none;background:#78edc4;color:#0b3025;padding:14px 26px;font:bold 17px system-ui;border-radius:12px}
+button.live{background:#ffcf94;color:#502603}section{display:flex;align-items:center;justify-content:center;position:relative;background:#070c10;border:1px solid #394d5a;border-radius:15px;overflow:hidden;height:calc(100vh - 163px);min-height:180px}
+video{width:100%;height:100%;object-fit:contain}#hint{position:absolute;text-align:center;padding:12px;color:#c4cfd5}#status{margin-right:15px}#n{color:#78edc4}
+#lentes{display:flex;padding:4px;background:#1f2c37;border-radius:14px}
+#lentes button{background:transparent;color:#c1cfd8;padding:11px 20px;font-size:16px}
+#lentes button[aria-pressed=true]{color:#102a23;background:#95ebd1}
+button:disabled{opacity:.6}
+section{height:calc(100vh - 180px)}
+@media(max-width:550px){#lentes button{padding:10px;font-size:14px}#n{font-size:13px}body{font-size:15px}}
+</style>
+<main><header><b>WISE</b><div id="lentes" role="group" aria-label="Cámara">
+<button id="user" aria-pressed="false">Delantera</button><button id="environment" aria-pressed="false">Trasera</button>
+</div><small id="n">0 fotos</small></header>
+<section><video autoplay muted playsinline></video><span id="hint">Elige la cámara y pulsa Activar.</span></section>
+<footer><span id="status" role="status">Cámara apagada</span><button id="power">Activar</button></footer></main>
+<script>
+var secret=location.hash.slice(1), video=document.querySelector('video'), btn=document.getElementById('power'),
+msg=document.getElementById('status'), hint=document.getElementById('hint'), stream=null, cycle=0, count=0;
+history.replaceState(null,'','/');
+var facing='user', sides=['user','environment'], ids={};
+try{if(localStorage.getItem('wise.lente')==='environment')facing='environment'}catch(e){}
+function nameOfLens(){return facing==='user'?'Delantera':'Trasera'}
+function refresh(busy){
+  btn.disabled=busy;
+  sides.forEach(function(side){
+    var el=document.getElementById(side);
+    el.disabled=busy;el.setAttribute('aria-pressed',String(side===facing));
+  });
+}
+refresh(false);
+sides.forEach(function(side){
+  document.getElementById(side).onclick=async function(){
+    if(side===facing||btn.disabled)return;
+    var live=!!stream;
+    if(live)pause('Cambiando de cámara…');
+    facing=side;refresh(false);
+    if(live)await startCamera();
+    else msg.textContent=nameOfLens()+' · Pulsa Activar';
+  };
+});
+function call(url,body){
+  var h={'Authorization':'Bearer '+secret};
+  if(body)h['Content-Type']='image/jpeg';
+  return fetch(url,{method:'POST',headers:h,body:body||null,cache:'no-store'}).then(function(r){
+    if(!r.ok)throw Error('Sesión interrumpida. Reinicia WISE en el PC.');
+    return r.text();
+  });
+}
+function pause(text){
+  cycle++;
+  if(stream)stream.getTracks().forEach(function(t){t.stop()});
+  stream=null;video.srcObject=null;hint.hidden=false;btn.textContent='Activar';btn.className='';btn.disabled=false;
+  refresh(false);msg.textContent=text;call('/pausa').catch(function(){});
+}
+async function loop(i){
+  if(i!==cycle)return;
+  try{
+    var id=await call('/espera');
+    if(i!==cycle)return;
+    if(id){
+      var c=document.createElement('canvas');
+      c.width=video.videoWidth;c.height=video.videoHeight;
+      if(!c.width||video.readyState<2||stream.getVideoTracks()[0].muted)throw Error('La cámara no está lista.');
+      c.getContext('2d').drawImage(video,0,0);
+      var jpg=await new Promise(function(resolve){c.toBlob(resolve,'image/jpeg',0.95)});
+      if(i!==cycle)return;
+      if(!jpg)throw Error('No se pudo generar la foto.');
+      var saved=await call('/foto/'+id,jpg);
+      if(i!==cycle)return;
+      msg.textContent=saved+' · '+c.width+' × '+c.height;
+      count++;document.getElementById('n').textContent=count===1?'1 foto':count+' fotos';
+    }
+    setTimeout(function(){loop(i)},350);
+  }catch(e){if(i===cycle)pause(e.message)}
+}
+async function startCamera(){
+  if(!secret){msg.textContent='Reinicia WISE en el PC para emparejar.';return}
+  var i=++cycle;refresh(true);msg.textContent='Abriendo cámara…';
+  try{
+    var settings={width:{ideal:2560},height:{ideal:1920}};
+    if(ids[facing])settings.deviceId={exact:ids[facing]};
+    else settings.facingMode={exact:facing};
+    var s=await navigator.mediaDevices.getUserMedia({video:settings,audio:false});
+    if(i!==cycle){s.getTracks().forEach(function(t){t.stop()});return}
+    stream=s;video.srcObject=s;await video.play();
+    if(i!==cycle)return;
+    var track=s.getVideoTracks()[0];
+    track.onended=function(){if(i===cycle)pause('Cámara desconectada')};
+    // En equipos con dos objetivos, alterna por identificador incluso si el navegador confunde su orientación.
+    try{
+      var current=track.getSettings().deviceId;
+      var cameras=(await navigator.mediaDevices.enumerateDevices()).filter(function(d){return d.kind==='videoinput'&&d.deviceId});
+      if(i!==cycle)return;
+      if(current&&cameras.length===2&&cameras.some(function(d){return d.deviceId===current})){
+        ids[facing]=current;
+        ids[facing==='user'?'environment':'user']=cameras.find(function(d){return d.deviceId!==current}).deviceId;
+      }
+    }catch(ignore){}
+    if(i!==cycle)return;
+    try{localStorage.setItem('wise.lente',facing)}catch(ignore){}
+    hint.hidden=true;msg.textContent=nameOfLens()+' · Lista';btn.textContent='Pausar';btn.className='live';refresh(false);loop(i);
+  }catch(e){if(i===cycle){ids={};pause('No se pudo abrir la cámara. Prueba la otra y pulsa Activar. '+e.name)}}
+}
+btn.onclick=function(){if(stream)return pause('En pausa');return startCamera()};
+document.addEventListener('visibilitychange',function(){if(document.hidden)pause('En pausa')});
+window.addEventListener('pagehide',function(){pause('En pausa')});
+</script></html>
