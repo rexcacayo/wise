@@ -76,6 +76,25 @@ async function serve(){
     if(response)process.stdout.write(JSON.stringify(response)+'\n');
   }
 }
+// Claude Desktop puede conservar su configuración de Roaming después de migrar.
+// Las versiones empaquetadas usan una carpeta propia bajo Local/Claude-Data.
+export function desktopConfig(env=process.env){
+  if(!env.APPDATA)throw Error('El instalador requiere Windows.');
+  const filename='claude_desktop_config.json';
+  const family='Claude_pzs8sxrjxfjjc';
+  const localRoots=new Set();
+  if(env.USERPROFILE)localRoots.add(join(env.USERPROFILE,'AppData','Local'));
+  if(env.LOCALAPPDATA)localRoots.add(env.LOCALAPPDATA);
+  for(const local of localRoots){
+    const modern=join(local,'Claude-Data',family.toLowerCase());
+    const packaged=join(local,'Packages',family,'LocalCache','Roaming','Claude');
+    for(const dir of [modern,packaged]){
+      const file=join(dir,filename);
+      if(existsSync(file)||existsSync(join(dir,'logs','mcp.log')))return file;
+    }
+  }
+  return join(env.APPDATA,'Claude',filename);
+}
 export function configure(file,action){
   const original=existsSync(file)?readFileSync(file):null;
   const cfg=original?JSON.parse(original.toString('utf8').replace(/^\uFEFF/,'')):{};
@@ -101,14 +120,16 @@ export function configure(file,action){
   if(!isDeepStrictEqual(JSON.parse(readFileSync(temp,'utf8')),cfg))throw Error('No se pudo verificar la configuración.');
   if(original?!readFileSync(file).equals(original):existsSync(file))throw Error('La configuración cambió. No se ha reemplazado.');
   renameSync(temp,file);
+  const actual=JSON.parse(readFileSync(file,'utf8'));
+  if(!isDeepStrictEqual(actual,cfg))throw Error('Revisa la configuración. El archivo guardado cambió.');
   return (action==='instalar'?'WISE registrado.':'WISE retirado.')+' Cierra Claude Desktop por completo y vuelve a abrirlo.';
 }
 if(process.argv[1]&&resolve(process.argv[1])===script){
   const action=process.argv[2]||'servir';
   if(action==='servir')await serve();
   else try{
-    if(!process.env.APPDATA)throw Error('El instalador requiere Windows.');
-    const file=join(process.env.APPDATA,'Claude','claude_desktop_config.json');
+    const file=desktopConfig();
+    console.log('Configuración de Claude Desktop:',file);
     console.log(configure(file,action));
   }catch(e){console.error('No se pudo configurar WISE.',e instanceof SyntaxError?'JSON de Claude no válido.':e.message);process.exitCode=1;}
 }

@@ -5,10 +5,33 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
-import {callCamera,configure,dispatch} from './claude.mjs';
+import {callCamera,configure,dispatch,desktopConfig} from './claude.mjs';
 const dir=mkdtempSync(join(tmpdir(),'wise-mcp-'));
 const script=join(dirname(fileURLToPath(import.meta.url)),'claude.mjs');
 try{
+  const env={USERPROFILE:dir,APPDATA:join(dir,'AppData','Roaming'),LOCALAPPDATA:join(dir,'aislado')};
+  const filename='claude_desktop_config.json';
+  const old=join(env.APPDATA,'Claude',filename);
+  const local=join(dir,'AppData','Local');
+  const packaged=join(local,'Packages','Claude_pzs8sxrjxfjjc','LocalCache','Roaming','Claude',filename);
+  const modern=join(local,'Claude-Data','claude_pzs8sxrjxfjjc',filename);
+  for(const path of [old,packaged,modern]){
+    mkdirSync(dirname(path),{recursive:true});
+    writeFileSync(path,JSON.stringify({mcpServers:{fusion360:{command:'demo1'},orca:{command:'demo2'}},preferences:{theme:'dark'}}));
+    assert.equal(desktopConfig(env),path);
+    if(path===old)configure(path,'instalar');
+  }
+  const legacy=readFileSync(old,'utf8');
+  const before=JSON.parse(readFileSync(modern,'utf8'));
+  assert.match(configure(desktopConfig(env),'comprobar'),/sin registrar/);
+  configure(desktopConfig(env),'instalar');
+  const after=JSON.parse(readFileSync(modern,'utf8'));
+  assert.equal(after.mcpServers.wise.args[0],script);
+  delete after.mcpServers.wise;
+  assert.deepEqual(after,before);
+  assert.equal(readFileSync(old,'utf8'),legacy);
+  assert.match(configure(desktopConfig(env),'comprobar'),/WISE registrado/);
+  console.log('OK · Configuraciones simultáneas. WISE se añade a Claude-Data y conserva Fusion y Orca.');
   const file=join(dir,'config.json');
   const config={mcpServers:{anterior:{command:'existing'}},preferences:{theme:'dark'}};
   writeFileSync(file,JSON.stringify(config));
